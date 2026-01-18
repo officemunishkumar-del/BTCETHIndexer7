@@ -1,0 +1,41 @@
+FROM node:20-alpine AS base
+
+# Install dependencies only when needed
+FROM base AS deps
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+COPY packages/indexer/package*.json ./packages/indexer/
+
+# Install dependencies
+RUN npm ci --workspace=packages/indexer
+
+# Build stage
+FROM base AS builder
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/packages/indexer/node_modules ./packages/indexer/node_modules
+COPY packages/indexer ./packages/indexer
+COPY package*.json ./
+
+RUN npm run build --workspace=packages/indexer
+
+# Production stage
+FROM base AS runner
+WORKDIR /app
+
+ENV NODE_ENV production
+
+# Create non-root user
+RUN addgroup --system --gid 1001 nodejs
+RUN adduser --system --uid 1001 indexer
+
+COPY --from=builder /app/packages/indexer/dist ./dist
+COPY --from=builder /app/packages/indexer/package*.json ./
+COPY --from=deps /app/packages/indexer/node_modules ./node_modules
+
+USER indexer
+
+CMD ["node", "dist/main.js"]
